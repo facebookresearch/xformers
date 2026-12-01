@@ -57,7 +57,7 @@ Note that this is exact attention, not an approximation, just by calling [`xform
 
 **More benchmarks**
 
-xFormers provides many components, and more benchmarks are available in [BENCHMARKS.md](BENCHMARKS.md).
+Benchmark scripts for additional xFormers components are available in [xformers/benchmarks](xformers/benchmarks/).
 
 ### (Optional) Testing the installation
 
