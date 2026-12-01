@@ -240,10 +240,6 @@ class AttentionDecodingSplitKV(AttentionDecodingBase):
     OP = xops.fmha.triton_splitk.FwOp
 
 
-class AttentionDecodingCKSplitKV(AttentionDecodingBase):
-    OP = xops.fmha.ck_splitk.FwOp
-
-
 class AttentionDecodingSplitInt4KV(AttentionDecodingBase):
     OP = xops.fmha.triton_splitk.FwOp
 
@@ -351,12 +347,7 @@ if torch.version.cuda:
     BENCHMARKS["cutlass"] = AttentionDecodingCUTLASS
 
 if torch.version.hip:
-    BENCHMARKS.update(
-        {
-            "ck": AttentionDecodingCK,
-            "ck_splitK": AttentionDecodingCKSplitKV,
-        }
-    )
+    BENCHMARKS["ck"] = AttentionDecodingCK
 
 
 if (sys.version_info.major, sys.version_info.minor) >= (3, 9):
@@ -424,14 +415,12 @@ def test_flash_attention_decoder(name, case):
         False,
         case["attn_bias_type"],
     )
-    if name == "ck-decoder" and case["Mkv"] >= 2**14:
-        pytest.skip("ck-decoder does not support Mkv >= 16K")
 
     baseline_out = baseline.fw()
     inputs = baseline.get_inputs()
     decoder = BENCHMARKS[name]
 
-    assert name in ["ck_splitK", "ck", "triton_splitK", "triton_int4KV"]
+    assert name in ["ck", "triton_splitK", "triton_int4KV"]
     decoder_output, ctx = decoder.OP.apply(inputs, False)
 
     q, k, v = inputs.get_qkv_in_bmghk()

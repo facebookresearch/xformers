@@ -98,7 +98,6 @@ _MSLK_NAMES = {
     "MemoryEfficientAttentionCutlassFwdFlashBwOp": ".fmha",
     "MemoryEfficientAttentionCutlassOp": ".fmha",
     "MemoryEfficientAttentionFlashAttentionOp": ".fmha",
-    "MemoryEfficientAttentionSplitKCkOp": ".fmha",
     "rope_padded": ".rope_padded",
 }
 _MSLK_ALIASES = {"AttentionMask": "AttentionBias"}

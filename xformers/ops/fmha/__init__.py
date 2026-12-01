@@ -45,7 +45,6 @@ if importlib.util.find_spec("mslk"):
         MemoryEfficientAttentionCutlassFwdFlashBwOp,
         MemoryEfficientAttentionCutlassOp,
         MemoryEfficientAttentionFlashAttentionOp,
-        MemoryEfficientAttentionSplitKCkOp,
         merge_attentions,
     )
 
@@ -60,7 +59,6 @@ if importlib.util.find_spec("mslk"):
     from . import (
         attn_bias,
         ck,
-        ck_splitk,
         common,
         cutlass,
         cutlass_blackwell,

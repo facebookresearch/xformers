@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.0.37] - 2026-??-??
 
+### Removed
+- Removed the CK split-K decoder, `xformers.ops.fmha.ck_splitk` and `xformers.ops.MemoryEfficientAttentionSplitKCkOp`, which mslk has dropped. On ROCm, decoding is still served by `xformers.ops.fmha.ck` and `xformers.ops.fmha.triton_splitk`.
+
 ### Fixed
 - `xformers.ops.fmha.ALL_FW_OPS` and `ALL_BW_OPS` again list only the attention backends that xFormers exposes, rather than every backend in `mslk`. This keeps backends newly added to `mslk`, such as FlyDSL, out of xFormers' tests.
 
