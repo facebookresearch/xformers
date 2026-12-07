@@ -114,3 +114,54 @@ def test_index_select_cat(D, batches) -> None:
     out.backward(gradient_out)
     assert src.grad is not None
     assert_allclose(src.grad, ref_grad, "src.grad")
+
+
+@pytest.mark.skipif(
+    not indexing.ScaledIndexAddFw.is_available(), reason="not available"
+)
+@cuda_only
+@pytest.mark.parametrize("with_scaling", [False, True])
+def test_scaled_index_add_strided_index(with_scaling: bool) -> None:
+    torch.manual_seed(0)
+    alpha = 0.73
+    dtype = torch.float16
+    B_out, B_src, M, D = 32, 12, 8, 64
+
+    inp = torch.randn([B_out, M, D], device="cuda", dtype=dtype, requires_grad=True)
+    src = torch.randn([B_src, M, D], device="cuda", dtype=dtype, requires_grad=True)
+    TENSORS = {"inp": inp, "src": src}
+
+    # Build a non-contiguous 1D index view (stride 2) from a 2-column table whose
+    # second column contains different valid indices.
+    col0 = torch.randperm(B_out, device="cuda")[:B_src]
+    col1 = (col0 + 1) % B_out
+    index_table = torch.stack([col0, col1], dim=1)
+    index = index_table[:, 0]
+    assert not index.is_contiguous() and index.stride(0) == 2
+
+    if with_scaling:
+        scaling = torch.randn([D], device="cuda", dtype=dtype, requires_grad=True)
+        TENSORS["scaling"] = scaling
+        ref_src_scaled = scaling.float() * src.float()
+    else:
+        scaling = None
+        ref_src_scaled = src.float()
+
+    ref_out = torch.index_add(
+        inp.float(), dim=0, source=ref_src_scaled, index=index, alpha=alpha
+    ).to(dtype)
+    grad_output = torch.randn_like(ref_out)
+    ref_out.backward(grad_output)
+    ref_grads = {k: v.grad.clone() for k, v in TENSORS.items()}  # type: ignore
+    for v in TENSORS.values():
+        v.grad = None
+
+    out = xops.scaled_index_add(inp.clone(), index, src, scaling, alpha)
+    assert_allclose(out, ref_out, "fw", atol=4e-3, rtol=1e-3)
+    out.backward(grad_output)
+    for k, v in TENSORS.items():
+        atol = 1e-5
+        rtol = 1e-5
+        if k == "scaling":
+            atol, rtol = 5e-2, 1e-2
+        assert_allclose(v.grad, ref_grads[k], f"{k}.grad", atol=atol, rtol=rtol)  # type: ignore
