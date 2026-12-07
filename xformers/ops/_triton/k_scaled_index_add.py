@@ -24,6 +24,7 @@ def scaled_index_add_fwd_kernel(
     stride0,  # Stride information of input and source tensor.
     stride1,
     stride2,
+    index_stride,  # Stride information of index tensor.
     BLOCK_SIZE_INDEX: tl.constexpr,  # Number of indices each program should process.
     BLOCK_SIZE_ROW: tl.constexpr,  # Number of rows each program should process.
     BLOCK_SIZE_COL: tl.constexpr,  # Number of cols each program should process.
@@ -53,7 +54,8 @@ def scaled_index_add_fwd_kernel(
 
     # load input
     input_indices = tl.load(
-        index_ptr + source_indices, mask=(source_indices < num_src_indices)
+        index_ptr + source_indices * index_stride,
+        mask=(source_indices < num_src_indices),
     )
     input_offsets = (
         input_ptr
@@ -163,6 +165,7 @@ def scaled_index_add_fwd(
         x.stride(0),
         x.stride(1),
         x.stride(2),
+        index.stride(0),
         BLOCK_SIZE_INDEX=1,
         BLOCK_SIZE_ROW=1,
         BLOCK_SIZE_COL=512,
@@ -188,6 +191,7 @@ def scaled_index_add_bwd_kernel(
     stride0,  # Stride information of input and source tensor.
     stride1,
     stride2,
+    index_stride,  # Stride information of index tensor.
     BLOCK_SIZE_INDEX: tl.constexpr,  # Number of indices each program should process.
     BLOCK_SIZE_ROW: tl.constexpr,  # Number of rows each program should process.
     BLOCK_SIZE_COL: tl.constexpr,  # Number of cols each program should process.
@@ -217,7 +221,8 @@ def scaled_index_add_bwd_kernel(
 
     # load grad_output
     grad_output_indices = tl.load(
-        index_ptr + source_indices, mask=(source_indices < num_src_indices)
+        index_ptr + source_indices * index_stride,
+        mask=(source_indices < num_src_indices),
     )
     grad_output_offsets = (
         grad_output_ptr
@@ -334,6 +339,9 @@ def scaled_index_add_bwd(
     else:
         HAS_SCALING = False
 
+    if not index.ndim == 1:
+        raise ValueError(f"The index must be one-dimensional (got {index.ndim})!")
+
     def grid(meta):
         return (
             triton.cdiv(num_src_indices, meta["BLOCK_SIZE_INDEX"]),
@@ -356,6 +364,7 @@ def scaled_index_add_bwd(
         stride0,
         stride1,
         stride2,
+        index.stride(0),
         BLOCK_SIZE_INDEX=1,
         BLOCK_SIZE_ROW=1,
         BLOCK_SIZE_COL=512,
