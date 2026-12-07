@@ -34,6 +34,7 @@
 #include <vector>
 #include <iostream>
 #include <fstream>
+#include <cstdlib>
 
 #include "accutlass.h"
 #include "kernel_backward.h"
@@ -185,6 +186,9 @@ int runKernel() {
     READ_I64(num_batches);
     int64_t repeat_count = readInt64("repeat_count");
     READ_I64(num_splits_key);
+    // Explicit runtime opt-in; unsupported dtypes/shapes fail check_supported.
+    const char* atomic_dq = std::getenv("CUTLASS_FMHA_ATOMIC_DQ");
+    p.use_atomic_grad_query = atomic_dq && std::string(atomic_dq) == "1";
 
     READ_TENSOR_AND_STRIDES_BMH(Element, query, q);
     READ_TENSOR_AND_STRIDES_BMH(Element, key, k);
@@ -276,6 +280,11 @@ int runKernel() {
     CUDA_CHECK(cudaEventRecord(events[0]));
     for (int i = 0; i < repeat_count; ++i) {
         CUDA_CHECK(cudaMemsetAsync(p.workspace, 0, p.workspace_size()));
+        // Atomic dQ accumulates into its destination, not into the workspace.
+        // Include destination initialization in the per-launch timed work.
+        if (p.use_atomic_grad_query) {
+            CUDA_CHECK(cudaMemsetAsync(p.grad_query_ptr, 0, gQ.size() * sizeof(Element)));
+        }
         kernel_fn<<<p.getBlocksGrid(), p.getThreadsGrid(), smem_bytes>>>(p);
     }
 

@@ -31,6 +31,10 @@
 
 #pragma once
 
+#ifndef CUTLASS_FMHA_ENABLE_ATOMIC_DQ
+#define CUTLASS_FMHA_ENABLE_ATOMIC_DQ 0
+#endif
+
 #include "kernel_backward_base.h"
 
 template <
@@ -88,6 +92,11 @@ struct AttentionBackwardKernel<
   // If this is true, we store and accumulate dK/dV in RF
   // rather than going back to gmem everytime
   static constexpr bool kIsHalf = cutlass::sizeof_bits<scalar_t>::value <= 16;
+  // Compile-time availability is separate from the per-launch opt-in below.
+  static constexpr bool kSupportsAtomicGradQ =
+      CUTLASS_FMHA_ENABLE_ATOMIC_DQ &&
+      cutlass::platform::is_same<output_t, float>::value &&
+      ArchTag::kMinComputeCapability >= 80 && !kPreload;
   static constexpr bool kOutputInRF = kIsHalf && kMaxK <= kBlockSizeI;
   static_assert(
       !kPreload ||
@@ -492,6 +501,10 @@ struct AttentionBackwardKernel<
     output_t* grad_key_ptr = nullptr; //    [Mk, nH, K]
     output_t* grad_value_ptr = nullptr; //  [Mk, nH, Kv]
     output_t* grad_bias_ptr = nullptr;
+
+    // Opt-in only: the caller must zero dQ on the launch stream before EVERY
+    // launch and must not require bitwise-deterministic gradient accumulation.
+    bool use_atomic_grad_query = false;
 
     // Accumulators
     output_accum_t* workspace = nullptr; // [Mq, Kq] + [Mkv, Kq] + [Mkv, Kv]
@@ -1067,6 +1080,18 @@ struct AttentionBackwardKernel<
   };
 
   static bool __host__ check_supported(Params const& p) {
+    if (p.use_atomic_grad_query) {
+      XFORMERS_CHECK(
+          kSupportsAtomicGradQ,
+          "Atomic dQ requires an enabled FP32 Sm80+ non-preload kernel");
+      XFORMERS_CHECK(
+          p.head_dim <= 32 && p.head_dim_value <= 32,
+          "Atomic dQ is currently limited to head dimensions <= 32");
+      XFORMERS_CHECK(
+          p.custom_mask_type == NoCustomMask &&
+              p.cu_seqlens_q_ptr == nullptr && p.cu_seqlens_k_ptr == nullptr,
+          "Atomic dQ currently supports fixed-length non-causal attention");
+    }
     CHECK_ALIGNED_PTR(p.query_ptr, kMinimumAlignment);
     CHECK_ALIGNED_PTR(p.key_ptr, kMinimumAlignment);
     CHECK_ALIGNED_PTR(p.value_ptr, kMinimumAlignment);
@@ -1927,6 +1952,49 @@ struct AttentionBackwardKernel<
           lane_id);
 
       typename Mma::FragmentC accum;
+
+      if (kSupportsAtomicGradQ && p.use_atomic_grad_query) {
+        // Each key tile contributes directly to the caller-zeroed FP32 dQ.
+        // Keep the GEMM/scale/RNG unchanged; bypass the dQ lock, partial-sum
+        // workspace RMW, completion counter, and last-writer epilogue only.
+        accum.clear();
+        auto gemm_k_iterations =
+            (problem_size.k() + Mma::Shape::kK - 1) / Mma::Shape::kK;
+        __syncthreads();
+        mma.set_prologue_done(kPrologueGQ);
+        mma(gemm_k_iterations, accum, iterator_B, accum);
+        __syncthreads();
+        using GqLambdaIterator = typename DefaultMmaAccumLambdaIterator<
+            typename Mma::Operator::IteratorC,
+            accum_t,
+            kWarpSize>::Iterator;
+        const int gq_warp_mn = warp_id %
+            (MatmulGradQ::WarpCount::kM * MatmulGradQ::WarpCount::kN);
+        auto gq_lane_offset = GqLambdaIterator::get_lane_offset(
+            lane_id,
+            warp_id,
+            cutlass::MatrixCoord{
+                gq_warp_mn % MatmulGradQ::WarpCount::kM,
+                gq_warp_mn / MatmulGradQ::WarpCount::kM});
+        const int32_t gq_stride = p.gQ_strideM();
+        const int32_t gq_cols = p.head_dim - col;
+        // The cast keeps legacy half/BF16 instantiations compilable in C++14;
+        // their kSupportsAtomicGradQ is false and this branch is eliminated.
+        float* gq_ptr = reinterpret_cast<float*>(p.grad_query_ptr) +
+            int64_t(query_start) * gq_stride + col;
+        GqLambdaIterator::iterateRows(
+            gq_lane_offset,
+            [&](int accum_m) {},
+            [&](int accum_m, int accum_n, int idx) {
+              if (accum_m < num_queries_in_block && accum_n < gq_cols) {
+                atomicAdd(
+                    gq_ptr + int64_t(accum_m) * gq_stride + accum_n,
+                    accum[idx]);
+              }
+            },
+            [&](int accum_m) {});
+        continue;
+      }
 
       int col_id = col / MatmulGradQ::ThreadblockShape::kN;
       int num_cols = kSingleIterationGradQ
