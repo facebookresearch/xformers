@@ -244,7 +244,7 @@ def swiglu(
         op = SwiGLUOpDispatch.from_arguments(x, w1, b1, w2, b2, w3, b3).op
 
     if not op.PACKED_WEIGHTS:
-        return op(x, w1, b1, w2, b2, w3, b3).reshape([*batch_shape, -1])
+        return op(x, w1, b1, w2, b2, w3, b3).reshape([*batch_shape, w3.shape[0]])
     w1w2 = stack_or_none((w1, w2), dim=0)
     if b1 is not None and b2 is not None:
         b1b2: Optional[torch.Tensor] = stack_or_none((b1, b2), dim=0)
@@ -256,7 +256,7 @@ def swiglu(
 
     if w1w2 is None:
         raise NotImplementedError("w1/w2 needs to be properly packed")
-    return op(x, w1w2, b1b2, w3, b3).reshape([*batch_shape, -1])
+    return op(x, w1w2, b1b2, w3, b3).reshape([*batch_shape, w3.shape[0]])
 
 
 def swiglu_packed(
@@ -296,7 +296,7 @@ def swiglu_packed(
 
     assert op.PACKED_WEIGHTS, "Not implemented PACKED_WEIGHTS"
 
-    return op(x, w1w2, b1b2, w3, b3).reshape([*batch_shape, -1])
+    return op(x, w1w2, b1b2, w3, b3).reshape([*batch_shape, w3.shape[0]])
 
 
 class SwiGLU(nn.Module):
