@@ -100,3 +100,36 @@ def test_increment(K: int, include_weight: bool, dtype: str):
     assert_allclose(out, baseline, atol=atol, rtol=rtol)
     assert_allclose(x, x_orig + y_orig, atol=atol, rtol=rtol)
     assert_allclose(y, y_orig, atol=atol, rtol=rtol)
+
+
+@cuda_sm80_only
+def test_increment_large_input_int64_offsets():
+    # Regression test: _rms_norm_add_kernel must compute row offsets in
+    # int64. With more than 2**31 elements, int32 offsets overflow and the
+    # kernel accesses out-of-bounds memory (see issue #1432).
+    rows, cols = 524289, 4096
+    assert rows * cols > 2**31
+    # x, y and the output are bf16: ~12 GiB in total.
+    free_bytes, _ = torch.cuda.mem_get_info()
+    if free_bytes < 14 * 1024**3:
+        pytest.skip("requires ~14 GiB of free GPU memory")
+    torch.manual_seed(1)
+    device = torch.device("cuda")
+    rms_layer = RMSNorm(cols).cuda()
+    with torch.no_grad():
+        torch.nn.init.ones_(rms_layer.weight)  # type: ignore
+        x = torch.randn(rows, cols, device=device, dtype=torch.bfloat16)
+        y = torch.randn(rows, cols, device=device, dtype=torch.bfloat16)
+        x_head, y_head = x[:8].clone(), y[:8].clone()
+        x_tail, y_tail = x[-8:].clone(), y[-8:].clone()
+        out = rms_layer.increment_and_forward_(x, y)
+        torch.cuda.synchronize()
+        for x_part, y_part, out_part in [
+            (x_head, y_head, out[:8]),
+            (x_tail, y_tail, out[-8:]),
+        ]:
+            summed = x_part.float() + y_part.float()
+            expected = summed * torch.rsqrt(
+                summed.pow(2).mean(-1, keepdim=True) + rms_layer.eps
+            )
+            assert_allclose(out_part.float(), expected, atol=5e-2, rtol=1e-2)
