@@ -100,3 +100,57 @@ def test_increment(K: int, include_weight: bool, dtype: str):
     assert_allclose(out, baseline, atol=atol, rtol=rtol)
     assert_allclose(x, x_orig + y_orig, atol=atol, rtol=rtol)
     assert_allclose(y, y_orig, atol=atol, rtol=rtol)
+
+
+@cuda_sm80_only
+@pytest.mark.parametrize("K", [64, 96, 273, 512])
+@pytest.mark.parametrize("include_weight", [True, False])
+@pytest.mark.parametrize("dtype", ["f16", "bf16", "f32"])
+def test_forward_short_rows_packed(K: int, include_weight: bool, dtype: str):
+    atol = 1e-6 if dtype == "f32" else 1e-4
+    rtol = 1e-5 if dtype == "f32" else 0.01
+    torch.manual_seed(1)
+    M = 1025
+    device = torch.device("cuda")
+    dtype_ = DTYPES[dtype]
+
+    rms_layer = RMSNorm(K, include_weight=include_weight).cuda()
+    baseline_layer = RMSNormPytorch(K, include_weight=include_weight).cuda()
+    x = torch.rand(M, K, device=device, dtype=dtype_)
+    if include_weight:
+        torch.nn.init.normal_(rms_layer.weight)  # type: ignore
+        with torch.no_grad():
+            baseline_layer.weight.copy_(rms_layer.weight)  # type: ignore
+    with torch.no_grad():
+        out = rms_layer(x)
+        baseline = baseline_layer(x)
+    assert_allclose(out, baseline, atol=atol, rtol=rtol)
+
+
+@cuda_sm80_only
+@pytest.mark.parametrize("K", [64, 96, 273, 512])
+@pytest.mark.parametrize("include_weight", [True, False])
+@pytest.mark.parametrize("dtype", ["f16", "bf16", "f32"])
+def test_increment_short_rows_packed(K: int, include_weight: bool, dtype: str):
+    atol = 1e-6 if dtype == "f32" else 1e-4
+    rtol = 1e-5 if dtype == "f32" else 0.01
+    torch.manual_seed(1)
+    M = 1025
+    device = torch.device("cuda")
+    dtype_ = DTYPES[dtype]
+
+    rms_layer = RMSNorm(K, include_weight=include_weight).cuda()
+    x_orig = torch.rand(M, K, device=device, dtype=dtype_)
+    y_orig = torch.rand(M, K, device=device, dtype=dtype_)
+    x = x_orig.clone()
+    y = y_orig.clone()
+    if include_weight:
+        torch.nn.init.normal_(rms_layer.weight)  # type: ignore
+
+    context = torch.no_grad() if include_weight else nullcontext()
+    with context:  # type: ignore
+        baseline = rms_layer(x_orig + y_orig)
+        out = rms_layer.increment_and_forward_(x, y)
+    assert_allclose(out, baseline, atol=atol, rtol=rtol)
+    assert_allclose(x, x_orig + y_orig, atol=atol, rtol=rtol)
+    assert_allclose(y, y_orig, atol=atol, rtol=rtol)
