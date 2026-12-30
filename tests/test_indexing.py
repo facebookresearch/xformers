@@ -114,3 +114,35 @@ def test_index_select_cat(D, batches) -> None:
     out.backward(gradient_out)
     assert src.grad is not None
     assert_allclose(src.grad, ref_grad, "src.grad")
+
+
+@pytest.mark.skipif(not indexing.IndexSelect.is_available(), reason="not available")
+@cuda_only
+@pytest.mark.parametrize("num_rows", [1, 7])
+def test_index_select_cat_every_row(num_rows) -> None:
+    # Unique indices may cover every row of a source, such as a permutation
+    # or the single row of a one-row source.
+    torch.manual_seed(0)
+    dtype = torch.float16
+    D = 1536
+
+    sources = [
+        torch.randn([num_rows, D], device="cuda", dtype=dtype, requires_grad=True),
+        torch.randn([2 * num_rows, D], device="cuda", dtype=dtype, requires_grad=True),
+    ]
+    indices = [
+        torch.randperm(num_rows, device="cuda"),
+        torch.randperm(2 * num_rows, device="cuda")[:num_rows],
+    ]
+
+    # PT implem
+    ref_out = torch.cat([s[i].flatten() for s, i in zip(sources, indices)], dim=0)
+    gradient_out = torch.randn_like(ref_out)
+    ref_grads = torch.autograd.grad(ref_out, sources, gradient_out)
+
+    # xFormers implem
+    out = xops.index_select_cat(sources, indices)
+    assert_allclose(out, ref_out, "fw")
+    grads = torch.autograd.grad(out, sources, gradient_out)
+    for i, (grad, ref_grad) in enumerate(zip(grads, ref_grads)):
+        assert_allclose(grad, ref_grad, f"sources[{i}].grad")

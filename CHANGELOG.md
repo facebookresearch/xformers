@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `xformers.ops.fmha.ALL_FW_OPS` and `ALL_BW_OPS` again list only the attention backends that xFormers exposes, rather than every backend in `mslk`. This keeps backends newly added to `mslk`, such as FlyDSL, out of xFormers' tests.
+- `xformers.ops.index_select_cat` no longer raises a `ValueError` when an index selects every row of its source, such as a permutation of all rows or the single row of a one-row source.
 
 ## [0.0.36] - 2026-11-13
 

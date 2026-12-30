@@ -51,7 +51,7 @@ def index_select_cat_fwd(
     num_rows, num_cols = source.shape
     num_indices = index.shape[0]
 
-    if not num_indices < num_rows:
+    if not num_indices <= num_rows:
         raise ValueError(
             "The number of indices cannot exceed the number of rows in the source matrix."
         )
