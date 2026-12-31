@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `xformers.ops.fmha.ALL_FW_OPS` and `ALL_BW_OPS` again list only the attention backends that xFormers exposes, rather than every backend in `mslk`. This keeps backends newly added to `mslk`, such as FlyDSL, out of xFormers' tests.
+- A negative `dim` now works in `xformers.ops.unbind` and `stack_or_none`. Before, `unbind(x, -1)` on a 1-D tensor crashed in backward with an `IndexError`, and `stack_or_none(tensors, -1)` returned a tensor of the wrong shape for overlapping views such as those from `Tensor.unfold`.
 
 ## [0.0.36] - 2026-11-13
 
